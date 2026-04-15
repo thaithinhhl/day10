@@ -112,5 +112,34 @@ def run_expectations(cleaned_rows: List[Dict[str, Any]]) -> Tuple[List[Expectati
         )
     )
 
+    # E7: chunk_id phải unique trong cùng một publish
+    ids = [r.get("chunk_id") or "" for r in cleaned_rows]
+    dup_count = len(ids) - len(set(ids))
+    ok7 = dup_count == 0
+    results.append(
+        ExpectationResult(
+            "chunk_id_unique",
+            ok7,
+            "halt",
+            f"duplicate_chunk_id={dup_count}",
+        )
+    )
+
+    # E8: exported_at phải parse được theo format chuẩn
+    bad_exported = [
+        r
+        for r in cleaned_rows
+        if r.get("exported_at") and not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$", (r.get("exported_at") or ""))
+    ]
+    ok8 = len(bad_exported) == 0
+    results.append(
+        ExpectationResult(
+            "exported_at_iso_datetime",
+            ok8,
+            "warn",
+            f"invalid_exported_at={len(bad_exported)}",
+        )
+    )
+
     halt = any(not r.passed and r.severity == "halt" for r in results)
     return results, halt

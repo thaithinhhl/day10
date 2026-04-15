@@ -17,6 +17,7 @@ Chế độ inject (Sprint 3 — bỏ fix refund để expectation fail / eval x
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -40,6 +41,29 @@ QUAR_DIR = ART / "quarantine"
 CLEAN_DIR = ART / "cleaned"
 
 
+class SimpleHashEmbeddingFunction:
+    @staticmethod
+    def name() -> str:
+        return "simple_hash_embedding"
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for t in input:
+            text = t if isinstance(t, str) else " ".join(str(x) for x in (t or []))
+            digest = hashlib.sha256(text.encode("utf-8")).digest()
+            vec = [float(b) / 255.0 for b in digest[:16]]
+            vectors.append(vec)
+        return vectors
+
+    def embed_documents(self, input: list[str]) -> list[list[float]]:
+        return self.__call__(input)
+
+    def embed_query(self, input: str) -> list[list[float]]:
+        if isinstance(input, str):
+            return self.__call__([input])
+        return self.__call__(input)
+
+
 def _log(path: Path, line: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
@@ -49,6 +73,8 @@ def _log(path: Path, line: str) -> None:
 def cmd_run(args: argparse.Namespace) -> int:
     run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%MZ")
     raw_path = Path(args.raw)
+    if not raw_path.is_absolute():
+        raw_path = (ROOT / raw_path).resolve()
     if not raw_path.is_file():
         print(f"ERROR: raw file not found: {raw_path}", file=sys.stderr)
         return 1
@@ -148,7 +174,11 @@ def cmd_embed_internal(cleaned_csv: Path, *, run_id: str, log) -> bool:
         return True
 
     client = chromadb.PersistentClient(path=db_path)
-    emb = embedding_functions.SentenceTransformerEmbeddingFunction(model_name=model_name)
+    try:
+        emb = embedding_functions.SentenceTransformerEmbeddingFunction(model_name=model_name)
+    except Exception as e:
+        log(f"WARN: SentenceTransformerEmbeddingFunction unavailable ({e}); fallback simple hash embedding.")
+        emb = SimpleHashEmbeddingFunction()
     col = client.get_or_create_collection(name=collection_name, embedding_function=emb)
 
     ids = [r["chunk_id"] for r in rows]

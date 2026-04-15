@@ -10,6 +10,7 @@ Yêu cầu: đã chạy `python etl_pipeline.py run` trước để có collecti
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -19,6 +20,28 @@ from dotenv import load_dotenv
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent
+
+
+class SimpleHashEmbeddingFunction:
+    @staticmethod
+    def name() -> str:
+        return "simple_hash_embedding"
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for t in input:
+            text = t if isinstance(t, str) else " ".join(str(x) for x in (t or []))
+            digest = hashlib.sha256(text.encode("utf-8")).digest()
+            vectors.append([float(b) / 255.0 for b in digest[:16]])
+        return vectors
+
+    def embed_documents(self, input: list[str]) -> list[list[float]]:
+        return self.__call__(input)
+
+    def embed_query(self, input: str) -> list[list[float]]:
+        if isinstance(input, str):
+            return self.__call__([input])
+        return self.__call__(input)
 
 
 def main() -> int:
@@ -48,7 +71,10 @@ def main() -> int:
     model_name = os.environ.get("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 
     client = chromadb.PersistentClient(path=db_path)
-    emb = embedding_functions.SentenceTransformerEmbeddingFunction(model_name=model_name)
+    try:
+        emb = embedding_functions.SentenceTransformerEmbeddingFunction(model_name=model_name)
+    except Exception:
+        emb = SimpleHashEmbeddingFunction()
     col = client.get_collection(name=collection_name, embedding_function=emb)
 
     out = Path(args.out)

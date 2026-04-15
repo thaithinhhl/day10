@@ -25,10 +25,21 @@ ALLOWED_DOC_IDS = frozenset(
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DMY_SLASH = re.compile(r"^(\d{2})/(\d{2})/(\d{4})$")
+_ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+MAX_CHUNK_TEXT_LEN = 300
 
 
 def _norm_text(s: str) -> str:
     return " ".join((s or "").strip().split()).lower()
+
+
+def _strip_invisible(s: str) -> str:
+    text = s or ""
+    text = text.replace("\ufeff", "")
+    text = text.replace("\u200b", "")
+    text = text.replace("\u200c", "")
+    text = text.replace("\u200d", "")
+    return text
 
 
 def _stable_chunk_id(doc_id: str, chunk_text: str, seq: int) -> str:
@@ -77,6 +88,9 @@ def clean_rows(
     4) Quarantine: chunk_text rỗng hoặc effective_date rỗng sau chuẩn hoá.
     5) Loại trùng nội dung chunk_text (giữ bản đầu).
     6) Fix stale refund: policy_refund_v4 chứa '14 ngày làm việc' → 7 ngày.
+    7) Quarantine nếu exported_at không đúng YYYY-MM-DDTHH:MM:SS.
+    8) Quarantine nếu chunk_text quá dài (MAX_CHUNK_TEXT_LEN).
+    9) Loại ký tự invisible/BOM trước khi dedupe + embed.
     """
     quarantine: List[Dict[str, Any]] = []
     seen_text: set[str] = set()
@@ -114,6 +128,16 @@ def clean_rows(
         if not text:
             quarantine.append({**raw, "reason": "missing_chunk_text"})
             continue
+
+        if exported_at and not _ISO_DATETIME.match(exported_at):
+            quarantine.append({**raw, "reason": "invalid_exported_at_format"})
+            continue
+
+        if len(text) > MAX_CHUNK_TEXT_LEN:
+            quarantine.append({**raw, "reason": "chunk_text_too_long"})
+            continue
+
+        text = _strip_invisible(text)
 
         key = _norm_text(text)
         if key in seen_text:
